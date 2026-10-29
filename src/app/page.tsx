@@ -17,7 +17,16 @@ import { AccountBook, Account, Category, MonthlyWorksheetData, Transaction } fro
 export default function Home() {
   const [activeTab, setActiveTab] = useState<NavTabType>('dashboard');
   const [books, setBooks] = useState<AccountBook[]>([]);
-  const [activeBookId, setActiveBookId] = useState<number>(1);
+  const [activeBookId, setActiveBookId] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('centensor_active_book_id');
+      if (saved) {
+        const parsed = parseInt(saved, 10);
+        if (!isNaN(parsed)) return parsed;
+      }
+    }
+    return 2; // UAE Accounts default with data
+  });
   const [year, setYear] = useState<number>(() => new Date().getFullYear());
   const [month, setMonth] = useState<number>(() => new Date().getMonth() + 1);
 
@@ -28,40 +37,16 @@ export default function Home() {
   const [isTxModalOpen, setIsTxModalOpen] = useState<boolean>(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
-  // Load books, accounts, and categories
-  const loadInitialData = async () => {
-    try {
-      const [booksRes, mdRes, catRes] = await Promise.all([
-        fetch('/api/books'),
-        fetch('/api/master-data'),
-        fetch('/api/categories'),
-      ]);
-      const [booksJson, mdJson, catJson] = await Promise.all([
-        booksRes.json(),
-        mdRes.json(),
-        catRes.json(),
-      ]);
-
-      if (booksJson.success && booksJson.books.length > 0) {
-        setBooks(booksJson.books);
-        const defaultBook = booksJson.books.find((b: AccountBook) => b.is_default) || booksJson.books[0];
-        setActiveBookId(defaultBook.id);
-      }
-      if (mdJson.success) {
-        setAccounts(mdJson.data.accounts);
-      }
-      if (catJson.success) {
-        setCategories(catJson.categories);
-      }
-    } catch (e) {
-      console.error(e);
+  const handleSelectBook = (id: number) => {
+    setActiveBookId(id);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('centensor_active_book_id', String(id));
     }
   };
 
   // Load worksheet data
   const loadWorksheet = async () => {
     if (!activeBookId) return;
-    // Only show full loading fallback if worksheet data does not exist yet
     if (!worksheetData) {
       setLoading(true);
     }
@@ -95,8 +80,13 @@ export default function Home() {
         if (!ignore) {
           if (booksJson.success && booksJson.books.length > 0) {
             setBooks(booksJson.books);
-            const defaultBook = booksJson.books.find((b: AccountBook) => b.is_default) || booksJson.books[0];
-            setActiveBookId(defaultBook.id);
+            const savedId = typeof window !== 'undefined' ? localStorage.getItem('centensor_active_book_id') : null;
+            const parsedSaved = savedId ? parseInt(savedId, 10) : null;
+            const matchingSaved = parsedSaved ? booksJson.books.find((b: AccountBook) => b.id === parsedSaved) : null;
+            const defaultBook = matchingSaved || booksJson.books.find((b: AccountBook) => b.is_default) || booksJson.books[0];
+            if (defaultBook) {
+              setActiveBookId(defaultBook.id);
+            }
           }
           if (mdJson.success) setAccounts(mdJson.data.accounts);
           if (catJson.success) setCategories(catJson.categories);
@@ -141,9 +131,7 @@ export default function Home() {
       <Header
         books={books}
         activeBookId={activeBookId}
-        onSelectBook={(id) => {
-          setActiveBookId(id);
-        }}
+        onSelectBook={handleSelectBook}
         year={year}
         month={month}
         onMonthChange={(y, m) => {
@@ -173,7 +161,7 @@ export default function Home() {
               setYear(y);
               setMonth(m);
             }}
-            onBookChange={(bId) => setActiveBookId(bId)}
+            onBookChange={handleSelectBook}
             onOpenNewTxModal={() => setIsTxModalOpen(true)}
             onEditTransaction={(tx) => setEditingTransaction(tx)}
           />
@@ -209,7 +197,7 @@ export default function Home() {
             year={year}
             month={month}
             accounts={accounts}
-            onBookChange={(bId) => setActiveBookId(bId)}
+            onBookChange={handleSelectBook}
             onMonthChange={(y, m) => {
               setYear(y);
               setMonth(m);
@@ -223,7 +211,7 @@ export default function Home() {
             activeBookId={activeBookId}
             year={year}
             month={month}
-            onBookChange={(bId) => setActiveBookId(bId)}
+            onBookChange={handleSelectBook}
             onMonthChange={(y, m) => {
               setYear(y);
               setMonth(m);

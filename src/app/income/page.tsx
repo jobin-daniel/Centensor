@@ -11,12 +11,28 @@ import { useRouter } from 'next/navigation';
 export default function IncomeStandalonePage() {
   const router = useRouter();
   const [books, setBooks] = useState<AccountBook[]>([]);
-  const [activeBookId, setActiveBookId] = useState<number>(1);
+  const [activeBookId, setActiveBookId] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('centensor_active_book_id');
+      if (saved) {
+        const parsed = parseInt(saved, 10);
+        if (!isNaN(parsed)) return parsed;
+      }
+    }
+    return 2;
+  });
   const [year, setYear] = useState<number>(() => new Date().getFullYear());
   const [month, setMonth] = useState<number>(() => new Date().getMonth() + 1);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [isTxModalOpen, setIsTxModalOpen] = useState<boolean>(false);
+
+  const handleSelectBook = (id: number) => {
+    setActiveBookId(id);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('centensor_active_book_id', String(id));
+    }
+  };
 
   useEffect(() => {
     async function loadInitialData() {
@@ -34,8 +50,13 @@ export default function IncomeStandalonePage() {
 
         if (booksJson.success && booksJson.books.length > 0) {
           setBooks(booksJson.books);
-          const defaultBook = booksJson.books.find((b: AccountBook) => b.is_default) || booksJson.books[0];
-          setActiveBookId(defaultBook.id);
+          const savedId = typeof window !== 'undefined' ? localStorage.getItem('centensor_active_book_id') : null;
+          const parsedSaved = savedId ? parseInt(savedId, 10) : null;
+          const matchingSaved = parsedSaved ? booksJson.books.find((b: AccountBook) => b.id === parsedSaved) : null;
+          const defaultBook = matchingSaved || booksJson.books.find((b: AccountBook) => b.is_default) || booksJson.books[0];
+          if (defaultBook) {
+            setActiveBookId(defaultBook.id);
+          }
         }
         if (mdJson.success) setAccounts(mdJson.data.accounts);
         if (catJson.success) setCategories(catJson.categories);
@@ -53,7 +74,7 @@ export default function IncomeStandalonePage() {
       <Header
         books={books}
         activeBookId={activeBookId}
-        onSelectBook={(id) => setActiveBookId(id)}
+        onSelectBook={handleSelectBook}
         year={year}
         month={month}
         onMonthChange={(y, m) => {
@@ -79,7 +100,7 @@ export default function IncomeStandalonePage() {
           year={year}
           month={month}
           accounts={accounts}
-          onBookChange={(bId) => setActiveBookId(bId)}
+          onBookChange={handleSelectBook}
           onMonthChange={(y, m) => {
             setYear(y);
             setMonth(m);

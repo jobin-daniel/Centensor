@@ -2073,25 +2073,36 @@ export async function getConsolidatedMasterBookData(year: number, month: number,
     percentOfTotal: grandTotalMaster > 0 ? (r.total_master / grandTotalMaster) * 100 : 0,
   }));
 
-  // 12-month trend for the year
-  const monthlyTrend: ConsolidatedMasterBookData['monthlyTrend'] = [];
+  // 12-month trend for the year (single optimized query)
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  for (let m = 1; m <= 12; m++) {
-    const mPrefix = `${year}-${String(m).padStart(2, '0')}%`;
-    const mTotal = userId ? (await db.prepare(`
-      SELECT COALESCE(SUM(amount_master_currency), 0) as total
-      FROM transactions
-      WHERE date LIKE ? AND type = 'expense' AND book_id IN (SELECT id FROM account_books WHERE user_id = ?)
-    `).get(mPrefix, userId) as { total: number })
-    : (await db.prepare(`
-      SELECT COALESCE(SUM(amount_master_currency), 0) as total
-      FROM transactions
-      WHERE date LIKE ? AND type = 'expense'
-    `).get(mPrefix) as { total: number });
+  const mTrendParams = userId ? [`${year}-%`, userId] : [`${year}-%`];
+  const mTrendRows = userId ? (await db.prepare(`
+    SELECT 
+      CAST(substr(date, 6, 2) AS INTEGER) as month_num,
+      COALESCE(SUM(amount_master_currency), 0) as total
+    FROM transactions
+    WHERE date LIKE ? AND type = 'expense' AND book_id IN (SELECT id FROM account_books WHERE user_id = ?)
+    GROUP BY month_num
+  `).all(...mTrendParams) as { month_num: number; total: number }[])
+  : (await db.prepare(`
+    SELECT 
+      CAST(substr(date, 6, 2) AS INTEGER) as month_num,
+      COALESCE(SUM(amount_master_currency), 0) as total
+    FROM transactions
+    WHERE date LIKE ? AND type = 'expense'
+    GROUP BY month_num
+  `).all(...mTrendParams) as { month_num: number; total: number }[]);
 
+  const mTrendMap = new Map<number, number>();
+  for (const r of mTrendRows) {
+    mTrendMap.set(r.month_num, r.total);
+  }
+
+  const monthlyTrend: ConsolidatedMasterBookData['monthlyTrend'] = [];
+  for (let m = 1; m <= 12; m++) {
     monthlyTrend.push({
       monthStr: monthNames[m - 1],
-      totalMasterAmount: mTotal.total,
+      totalMasterAmount: mTrendMap.get(m) || 0,
     });
   }
 
@@ -2123,8 +2134,9 @@ export async function getExpenseDashboardData(params: {
   const books = await getAccountBooks(params.userId);
 
   const isConsolidated = params.bookId === 'all';
-  const selectedBookId = isConsolidated ? null : (params.bookId || books[0]?.id || 1);
-  const activeBook = !isConsolidated ? (books.find(b => b.id === selectedBookId) || books[0]) : null;
+  const defaultBook = books.find(b => b.is_default) || books[0];
+  const selectedBookId = isConsolidated ? null : (params.bookId || defaultBook?.id || 2);
+  const activeBook = !isConsolidated ? (books.find(b => b.id === selectedBookId) || defaultBook || books[0]) : null;
 
   // Determine available years from database
   const yrRows = params.userId
@@ -2142,10 +2154,11 @@ export async function getExpenseDashboardData(params: {
         ORDER BY yr DESC
       `).all() as { yr: number }[]);
 
-  const availableYears = yrRows.length > 0 ? yrRows.map(r => r.yr) : [2015, new Date().getFullYear()];
+  const now = new Date();
+  const availableYears = yrRows.length > 0 ? yrRows.map(r => r.yr) : [now.getFullYear()];
 
-  const year = params.year || availableYears[0] || 2015;
-  const month = params.month || 1;
+  const year = params.year || availableYears[0] || now.getFullYear();
+  const month = params.month || (now.getMonth() + 1);
   const period = params.period || 'month';
   const monthName = getMonthName(month);
   const daysInMonth = getDaysInMonth(year, month);
@@ -2398,67 +2411,82 @@ export async function getExpenseDashboardData(params: {
     }))
     .sort((a, b) => b.totalAmount - a.totalAmount);
 
-  // 6. 12-Month Trend for the Selected Year
-  const monthlyTrend: MonthlyTrendItem[] = [];
+  // 6. 12-Month Trend for the Selected Year (single optimized query)
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const mTrendRows = await db.prepare(`
+    SELECT 
+      CAST(substr(t.date, 6, 2) AS INTEGER) as month_num,
+      COALESCE(SUM(t.${amtCol}), 0) as total,
+      COALESCE(SUM(CASE WHEN t.payment_method = 'cash' THEN t.${amtCol} ELSE 0 END), 0) as cash,
+      COALESCE(SUM(CASE WHEN t.payment_method IN ('debit_card', 'credit_card') THEN t.${amtCol} ELSE 0 END), 0) as card,
+      COUNT(t.id) as count
+    FROM transactions t
+    WHERE t.type = 'expense'
+      ${bookFilterSql}
+      AND t.date LIKE ?
+    GROUP BY month_num
+  `).all(...baseParams, `${year}-%`) as { month_num: number; total: number; cash: number; card: number; count: number }[];
+
+  const mTrendMap = new Map<number, { total: number; cash: number; card: number; count: number }>();
+  for (const r of mTrendRows) {
+    mTrendMap.set(r.month_num, r);
+  }
+
+  const monthlyTrend: MonthlyTrendItem[] = [];
   for (let m = 1; m <= 12; m++) {
     const ymPrefix = `${year}-${String(m).padStart(2, '0')}`;
-    const mParams = [...baseParams, `${ymPrefix}%`];
-    const mRow = await db.prepare(`
-      SELECT 
-        COALESCE(SUM(t.${amtCol}), 0) as total,
-        COALESCE(SUM(CASE WHEN t.payment_method = 'cash' THEN t.${amtCol} ELSE 0 END), 0) as cash,
-        COALESCE(SUM(CASE WHEN t.payment_method IN ('debit_card', 'credit_card') THEN t.${amtCol} ELSE 0 END), 0) as card,
-        COUNT(t.id) as count
-      FROM transactions t
-      WHERE t.type = 'expense'
-        ${bookFilterSql}
-        AND t.date LIKE ?
-    `).get(...mParams) as { total: number; cash: number; card: number; count: number };
-
+    const row = mTrendMap.get(m);
     monthlyTrend.push({
       month: m,
       monthStr: monthNames[m - 1],
       yearMonth: ymPrefix,
-      totalExpenses: mRow.total,
-      cashSpent: mRow.cash,
-      cardSpent: mRow.card,
-      transactionCount: mRow.count,
+      totalExpenses: row?.total || 0,
+      cashSpent: row?.cash || 0,
+      cardSpent: row?.card || 0,
+      transactionCount: row?.count || 0,
     });
   }
 
-  // 7. Daily Trend (Days 1 to daysInMonth for current active month)
+  // 7. Daily Trend (single optimized query)
+  const dTrendRows = await db.prepare(`
+    SELECT 
+      CAST(substr(t.date, 9, 2) AS INTEGER) as day_num,
+      COALESCE(SUM(t.${amtCol}), 0) as total,
+      COALESCE(SUM(CASE WHEN t.payment_method = 'cash' THEN t.${amtCol} ELSE 0 END), 0) as cash,
+      COALESCE(SUM(CASE WHEN t.payment_method IN ('debit_card', 'credit_card') THEN t.${amtCol} ELSE 0 END), 0) as card,
+      COUNT(t.id) as count
+    FROM transactions t
+    WHERE t.type = 'expense'
+      ${bookFilterSql}
+      AND t.date LIKE ?
+    GROUP BY day_num
+  `).all(...baseParams, `${monthStr}-%`) as { day_num: number; total: number; cash: number; card: number; count: number }[];
+
+  const dTrendMap = new Map<number, { total: number; cash: number; card: number; count: number }>();
+  for (const r of dTrendRows) {
+    dTrendMap.set(r.day_num, r);
+  }
+
   const dailyTrend: DailyExpenseItem[] = [];
   let highestExpenseDay: { date: string; amount: number } | null = null;
 
   for (let d = 1; d <= daysInMonth; d++) {
     const isoDate = formatDateISO(year, month, d);
-    const dParams = [...baseParams, isoDate];
-    const dRow = await db.prepare(`
-      SELECT 
-        COALESCE(SUM(t.${amtCol}), 0) as total,
-        COALESCE(SUM(CASE WHEN t.payment_method = 'cash' THEN t.${amtCol} ELSE 0 END), 0) as cash,
-        COALESCE(SUM(CASE WHEN t.payment_method IN ('debit_card', 'credit_card') THEN t.${amtCol} ELSE 0 END), 0) as card,
-        COUNT(t.id) as count
-      FROM transactions t
-      WHERE t.type = 'expense'
-        ${bookFilterSql}
-        AND t.date = ?
-    `).get(...dParams) as { total: number; cash: number; card: number; count: number };
-
+    const row = dTrendMap.get(d);
+    const dayTotal = row?.total || 0;
     const dayOfWeek = getDayOfWeekAbbr(year, month, d);
     dailyTrend.push({
       day: d,
       date: isoDate,
       dayOfWeek,
-      totalExpenses: dRow.total,
-      cashSpent: dRow.cash,
-      cardSpent: dRow.card,
-      transactionCount: dRow.count,
+      totalExpenses: dayTotal,
+      cashSpent: row?.cash || 0,
+      cardSpent: row?.card || 0,
+      transactionCount: row?.count || 0,
     });
 
-    if (dRow.total > 0 && (!highestExpenseDay || dRow.total > highestExpenseDay.amount)) {
-      highestExpenseDay = { date: isoDate, amount: dRow.total };
+    if (dayTotal > 0 && (!highestExpenseDay || dayTotal > highestExpenseDay.amount)) {
+      highestExpenseDay = { date: isoDate, amount: dayTotal };
     }
   }
 

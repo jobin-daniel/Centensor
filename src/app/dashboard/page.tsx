@@ -11,13 +11,29 @@ import { useRouter } from 'next/navigation';
 export default function DashboardStandalonePage() {
   const router = useRouter();
   const [books, setBooks] = useState<AccountBook[]>([]);
-  const [activeBookId, setActiveBookId] = useState<number>(1);
-  const [year, setYear] = useState<number>(2015);
-  const [month, setMonth] = useState<number>(1);
+  const [activeBookId, setActiveBookId] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('centensor_active_book_id');
+      if (saved) {
+        const parsed = parseInt(saved, 10);
+        if (!isNaN(parsed)) return parsed;
+      }
+    }
+    return 2; // UAE Accounts default with data
+  });
+  const [year, setYear] = useState<number>(() => new Date().getFullYear());
+  const [month, setMonth] = useState<number>(() => new Date().getMonth() + 1);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [isTxModalOpen, setIsTxModalOpen] = useState<boolean>(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+
+  const handleSelectBook = (id: number) => {
+    setActiveBookId(id);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('centensor_active_book_id', String(id));
+    }
+  };
 
   useEffect(() => {
     const loadInitialData = async () => {
@@ -35,8 +51,13 @@ export default function DashboardStandalonePage() {
 
         if (booksJson.success && booksJson.books.length > 0) {
           setBooks(booksJson.books);
-          const defaultBook = booksJson.books.find((b: AccountBook) => b.is_default) || booksJson.books[0];
-          setActiveBookId(defaultBook.id);
+          const savedId = typeof window !== 'undefined' ? localStorage.getItem('centensor_active_book_id') : null;
+          const parsedSaved = savedId ? parseInt(savedId, 10) : null;
+          const matchingSaved = parsedSaved ? booksJson.books.find((b: AccountBook) => b.id === parsedSaved) : null;
+          const defaultBook = matchingSaved || booksJson.books.find((b: AccountBook) => b.is_default) || booksJson.books[0];
+          if (defaultBook) {
+            setActiveBookId(defaultBook.id);
+          }
         }
         if (mdJson.success) setAccounts(mdJson.data.accounts);
         if (catJson.success) setCategories(catJson.categories);
@@ -54,7 +75,7 @@ export default function DashboardStandalonePage() {
       <Header
         books={books}
         activeBookId={activeBookId}
-        onSelectBook={(id) => setActiveBookId(id)}
+        onSelectBook={handleSelectBook}
         year={year}
         month={month}
         onMonthChange={(y, m) => {
@@ -84,7 +105,7 @@ export default function DashboardStandalonePage() {
             setYear(y);
             setMonth(m);
           }}
-          onBookChange={(bId) => setActiveBookId(bId)}
+          onBookChange={handleSelectBook}
           onOpenNewTxModal={() => setIsTxModalOpen(true)}
           onEditTransaction={(tx) => setEditingTransaction(tx)}
         />

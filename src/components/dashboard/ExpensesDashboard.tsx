@@ -83,6 +83,7 @@ export default function ExpensesDashboard({
   useEffect(() => {
     let isCancelled = false;
     async function loadData() {
+      setLoading(true);
       try {
         const bookParam = scope === 'all' ? 'all' : activeBookId;
         const res = await fetch(
@@ -350,6 +351,70 @@ export default function ExpensesDashboard({
           )}
         </div>
       </div>
+
+      {/* Zero Expenses Smart Banner */}
+      {summary.totalExpenses === 0 && (
+        <div
+          style={{
+            marginBottom: '20px',
+            padding: '16px 20px',
+            background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(168, 85, 247, 0.08))',
+            borderRadius: 'var(--radius-lg)',
+            border: '1px solid rgba(139, 92, 246, 0.3)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px',
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '14px', color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span>ℹ️</span>
+              <span>No expenses recorded in {data.bookName} for {data.monthName} {data.year}.</span>
+            </div>
+            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+              {scope === 'book' ? (
+                <>Try switching to an active account book or view consolidated expenses across all books.</>
+              ) : (
+                <>No expense records found for this period. Add an expense or select another month.</>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            {scope === 'book' && books.filter((b) => b.id !== activeBookId && (b.transactions_count || 0) > 0).map((b) => (
+              <button
+                key={b.id}
+                className="btn btn-secondary"
+                style={{ fontSize: '12px', padding: '6px 12px' }}
+                onClick={() => onBookChange && onBookChange(b.id)}
+              >
+                Switch to {b.name} ({b.transactions_count} txs)
+              </button>
+            ))}
+            {scope !== 'all' && (
+              <button
+                className="btn btn-secondary"
+                style={{ fontSize: '12px', padding: '6px 12px' }}
+                onClick={() => setScope('all')}
+              >
+                View Consolidated (All Books)
+              </button>
+            )}
+            {onOpenNewTxModal && (
+              <button
+                className="btn btn-primary"
+                style={{ fontSize: '12px', padding: '6px 12px' }}
+                onClick={onOpenNewTxModal}
+              >
+                <Plus size={13} />
+                <span>Add Expense</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 2. Tata Neu Super-App Category Quick-Rail */}
       {headBreakdown && headBreakdown.length > 0 && (
