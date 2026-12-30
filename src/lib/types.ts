@@ -615,3 +615,44 @@ export interface IncomeDashboardData {
   availableYears: number[];
 }
 
+// =========================================================
+// ACCOUNT STATEMENT / DRILL-DOWN TYPES
+// =========================================================
+
+export interface AccountTransactionItem extends Transaction {
+  direction: 'in' | 'out';
+  account_delta: number; // Signed impact on this account in this account's currency
+  effective_amount: number; // Absolute impact on this account in this account's currency
+  running_balance: number; // Running balance in this account's currency after this transaction
+  counterparty_account_id?: number | null;
+  counterparty_account_name?: string | null;
+  counterparty_currency_code?: string | null;
+  is_cross_currency?: boolean;
+}
+
+export interface AccountStatementSummary {
+  openingBalance: number;
+  currentBalance: number;
+  computedBalance: number;
+  balanceDiscrepancy: number;
+  totalIncome: number;
+  totalExpenses: number;
+  totalTransfersIn: number;
+  totalTransfersOut: number;
+  totalInflows: number;
+  totalOutflows: number;
+  netChange: number;
+  totalCount: number;
+  incomeCount: number;
+  expenseCount: number;
+  transferCount: number;
+  transferInCount: number;
+  transferOutCount: number;
+}
+
+export interface AccountStatementData {
+  account: Account;
+  summary: AccountStatementSummary;
+  transactions: AccountTransactionItem[];
+}
+

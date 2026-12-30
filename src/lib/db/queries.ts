@@ -41,6 +41,9 @@ import {
   IncomeMonthlyTrendItem,
   PettyHandLoanItem,
   IncomeStreamDefinition,
+  AccountTransactionItem,
+  AccountStatementSummary,
+  AccountStatementData,
 } from '../types';
 import { INCOME_STREAM_DEFINITIONS, getIncomeStreamDef } from '../income-taxonomies';
 import { getDaysInMonth, getMonthName, isWeekend, isCurrentDay, formatDateISO, getDayOfWeekAbbr } from '../formatters';
@@ -480,6 +483,195 @@ export async function deleteAccount(id: number, userId?: number): Promise<{ succ
 
   await db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
   return { success: true, transactionsCount: 0 };
+}
+
+export async function getAccountStatement(accountId: number, userId: number): Promise<AccountStatementData | null> {
+  const db = getAsyncDb();
+  const account = await getAccountById(accountId, userId);
+  if (!account) return null;
+
+  // Load currencies for cross-currency transfer credit calculations (matches createTransaction/updateTransaction/deleteTransaction)
+  const currencyRows = await db.prepare('SELECT code, exchange_rate_to_master FROM currencies').all() as {
+    code: string;
+    exchange_rate_to_master: number;
+  }[];
+  const rateMap = new Map<string, number>();
+  for (const c of currencyRows) {
+    rateMap.set(c.code, c.exchange_rate_to_master || 1.0);
+  }
+  const accountRate = rateMap.get(account.currency_code) || 1.0;
+
+  // Query all transactions touching this account (as source account OR destination account for transfers/withdrawals/settlements)
+  const rows = await db.prepare(`
+    SELECT t.*,
+           c.name as category_name, c.group_name as category_group, c.color as category_color,
+           a.name as account_name, a.type as account_type, a.currency_code as source_currency_code,
+           curr.symbol as currency_symbol, b.name as book_name,
+           to_acc.name as to_account_name, to_acc.currency_code as to_currency_code
+    FROM transactions t
+    JOIN account_books b ON t.book_id = b.id
+    LEFT JOIN categories c ON t.category_id = c.id
+    LEFT JOIN accounts a ON t.account_id = a.id
+    LEFT JOIN accounts to_acc ON t.to_account_id = to_acc.id
+    LEFT JOIN currencies curr ON t.currency_code = curr.code
+    WHERE b.user_id = ? AND (t.account_id = ? OR t.to_account_id = ?)
+    ORDER BY t.date ASC, t.id ASC
+  `).all(userId, accountId, accountId) as (Transaction & {
+    source_currency_code?: string | null;
+    to_currency_code?: string | null;
+  })[];
+
+  let runningBalance = Number(account.opening_balance || 0);
+  let totalIncome = 0;
+  let totalExpenses = 0;
+  let totalTransfersIn = 0;
+  let totalTransfersOut = 0;
+  let incomeCount = 0;
+  let expenseCount = 0;
+  let transferInCount = 0;
+  let transferOutCount = 0;
+
+  const itemsAsc: AccountTransactionItem[] = rows.map((row) => {
+    const isSource = row.account_id === accountId;
+    const isDest = row.to_account_id === accountId;
+
+    let direction: 'in' | 'out' = 'out';
+    let effectiveAmount = Number(row.amount || 0);
+    let delta = 0;
+    let counterpartyId: number | null = null;
+    let counterpartyName: string | null = null;
+    let counterpartyCurrency: string | null = null;
+    let isCrossCurrency = false;
+
+    if (row.type === 'expense') {
+      direction = 'out';
+      effectiveAmount = Number(row.amount || 0);
+      delta = -effectiveAmount;
+      totalExpenses += effectiveAmount;
+      expenseCount += 1;
+    } else if (row.type === 'income') {
+      direction = 'in';
+      effectiveAmount = Number(row.amount || 0);
+      delta = effectiveAmount;
+      totalIncome += effectiveAmount;
+      incomeCount += 1;
+    } else if (row.type === 'transfer') {
+      if (isSource && isDest) {
+        direction = 'out';
+        effectiveAmount = Number(row.amount || 0);
+        delta = 0;
+        counterpartyId = row.account_id;
+        counterpartyName = row.account_name || null;
+        counterpartyCurrency = row.currency_code;
+      } else if (isSource) {
+        direction = 'out';
+        effectiveAmount = Number(row.amount || 0);
+        delta = -effectiveAmount;
+        totalTransfersOut += effectiveAmount;
+        transferOutCount += 1;
+        counterpartyId = row.to_account_id ?? null;
+        counterpartyName = row.to_account_name || null;
+        counterpartyCurrency = row.to_currency_code || null;
+        if (counterpartyCurrency && counterpartyCurrency !== account.currency_code) {
+          isCrossCurrency = true;
+        }
+      } else {
+        direction = 'in';
+        let creditAmount = Number(row.amount || 0);
+        if (row.currency_code !== account.currency_code) {
+          const fromRate = row.exchange_rate_to_master || rateMap.get(row.currency_code) || 1.0;
+          if (accountRate > 0) {
+            creditAmount = Number(((creditAmount * fromRate) / accountRate).toFixed(2));
+          }
+          isCrossCurrency = true;
+        }
+        effectiveAmount = creditAmount;
+        delta = creditAmount;
+        totalTransfersIn += creditAmount;
+        transferInCount += 1;
+        counterpartyId = row.account_id;
+        counterpartyName = row.account_name || null;
+        counterpartyCurrency = row.currency_code;
+      }
+    } else if (row.type === 'bank_withdrawal' || row.type === 'card_settlement') {
+      if (isSource && isDest) {
+        direction = 'out';
+        effectiveAmount = Number(row.amount || 0);
+        delta = 0;
+      } else if (isSource) {
+        direction = 'out';
+        effectiveAmount = Number(row.amount || 0);
+        delta = -effectiveAmount;
+        totalTransfersOut += effectiveAmount;
+        transferOutCount += 1;
+        counterpartyId = row.to_account_id ?? null;
+        counterpartyName = row.to_account_name || null;
+        counterpartyCurrency = row.to_currency_code || null;
+      } else {
+        direction = 'in';
+        effectiveAmount = Number(row.amount || 0);
+        delta = effectiveAmount;
+        totalTransfersIn += effectiveAmount;
+        transferInCount += 1;
+        counterpartyId = row.account_id;
+        counterpartyName = row.account_name || null;
+        counterpartyCurrency = row.currency_code;
+      }
+    }
+
+    runningBalance = Number((runningBalance + delta).toFixed(2));
+
+    return {
+      ...row,
+      direction,
+      account_delta: Number(delta.toFixed(2)),
+      effective_amount: Number(effectiveAmount.toFixed(2)),
+      running_balance: runningBalance,
+      counterparty_account_id: counterpartyId,
+      counterparty_account_name: counterpartyName,
+      counterparty_currency_code: counterpartyCurrency,
+      is_cross_currency: isCrossCurrency,
+    };
+  });
+
+  const openingBalance = Number((account.opening_balance || 0).toFixed(2));
+  const currentBalance = Number((account.current_balance || 0).toFixed(2));
+  const totalInflows = Number((totalIncome + totalTransfersIn).toFixed(2));
+  const totalOutflows = Number((totalExpenses + totalTransfersOut).toFixed(2));
+  const netChange = Number((totalInflows - totalOutflows).toFixed(2));
+  const computedBalance = Number((openingBalance + netChange).toFixed(2));
+  const balanceDiscrepancy = Number((currentBalance - computedBalance).toFixed(2));
+
+  const summary: AccountStatementSummary = {
+    openingBalance,
+    currentBalance,
+    computedBalance,
+    balanceDiscrepancy,
+    totalIncome: Number(totalIncome.toFixed(2)),
+    totalExpenses: Number(totalExpenses.toFixed(2)),
+    totalTransfersIn: Number(totalTransfersIn.toFixed(2)),
+    totalTransfersOut: Number(totalTransfersOut.toFixed(2)),
+    totalInflows,
+    totalOutflows,
+    netChange,
+    totalCount: itemsAsc.length,
+    incomeCount,
+    expenseCount,
+    transferCount: transferInCount + transferOutCount,
+    transferInCount,
+    transferOutCount,
+  };
+
+  return {
+    account: {
+      ...account,
+      opening_balance: openingBalance,
+      current_balance: currentBalance,
+    },
+    summary,
+    // Return newest first by default; running_balance stays anchored to true chronological history
+    transactions: itemsAsc.reverse(),
+  };
 }
 
 // --- Categories, Main Heads & Budgets ---
@@ -1824,14 +2016,15 @@ export async function getMonthlyWorksheetData(bookId: number, year: number, mont
     const priorCashFlow = await db.prepare(`
       SELECT 
         COALESCE(SUM(CASE 
-          WHEN type = 'bank_withdrawal' AND to_account_id = ? THEN amount
+          WHEN type IN ('bank_withdrawal', 'transfer') AND to_account_id = ? THEN amount
+          WHEN type = 'transfer' AND account_id = ? THEN -amount
           WHEN type = 'income' AND account_id = ? THEN amount
           WHEN type = 'expense' AND payment_method = 'cash' AND account_id = ? THEN -amount
           ELSE 0 
         END), 0) as net_prior
       FROM transactions
       WHERE book_id = ? AND date < ?
-    `).get(cashAccount.id, cashAccount.id, cashAccount.id, book.id, `${monthStr}-01`) as { net_prior: number };
+    `).get(cashAccount.id, cashAccount.id, cashAccount.id, cashAccount.id, book.id, `${monthStr}-01`) as { net_prior: number };
 
     runningCashBalance += priorCashFlow?.net_prior || 0;
   }
@@ -1887,6 +2080,7 @@ export async function getMonthlyWorksheetData(bookId: number, year: number, mont
   let totalCashSpent = 0;
   let totalCardSpent = 0;
   let totalWithdrawals = 0;
+  const dailyCashAdjustments: { [day: number]: number } = {};
 
   for (const tx of transactions) {
     const day = parseInt(tx.date.split('-')[2], 10);
@@ -1917,6 +2111,15 @@ export async function getMonthlyWorksheetData(bookId: number, year: number, mont
     } else if (tx.type === 'bank_withdrawal') {
       dailySummaries[day].bankWithdrawal += tx.amount;
       totalWithdrawals += tx.amount;
+    } else if (tx.type === 'transfer' && cashAccount) {
+      if (tx.to_account_id === cashAccount.id) {
+        dailySummaries[day].bankWithdrawal += tx.amount;
+        totalWithdrawals += tx.amount;
+      } else if (tx.account_id === cashAccount.id) {
+        dailyCashAdjustments[day] = (dailyCashAdjustments[day] || 0) - tx.amount;
+      }
+    } else if (tx.type === 'income' && cashAccount && tx.account_id === cashAccount.id) {
+      dailyCashAdjustments[day] = (dailyCashAdjustments[day] || 0) + tx.amount;
     }
   }
 
@@ -1924,7 +2127,7 @@ export async function getMonthlyWorksheetData(bookId: number, year: number, mont
   let currentCash = startingCashOfMonth;
   for (let day = 1; day <= daysInMonth; day++) {
     const d = dailySummaries[day];
-    currentCash += d.bankWithdrawal - d.cashSpent;
+    currentCash += d.bankWithdrawal - d.cashSpent + (dailyCashAdjustments[day] || 0);
     d.eodCashComputed = currentCash;
   }
 

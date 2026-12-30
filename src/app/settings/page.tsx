@@ -1305,7 +1305,7 @@ export default function SettingsPage({ initialTab = 'accounts' }: SettingsPagePr
               <div>
                 <h3 style={{ fontSize: '16px', fontWeight: 700 }}>Configured Master Accounts</h3>
                 <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                  Click Edit on any account to update balances, currency, or institution settings.
+                  Click any account to view all expenses, transfers, and income, or click Edit to update settings.
                 </p>
               </div>
               <button className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }} onClick={() => openTransferModal()}>
@@ -1316,69 +1316,63 @@ export default function SettingsPage({ initialTab = 'accounts' }: SettingsPagePr
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {accounts.map((acc) => (
-                <div
-                  key={acc.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '14px 16px',
-                    background: 'var(--bg-surface-elevated)',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--border-subtle)',
-                    gap: '12px',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ minWidth: '180px' }}>
-                    <div style={{ fontWeight: 700, fontSize: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span>{acc.name}</span>
-                      <span className="badge badge-debit" style={{ fontSize: '10px' }}>
-                        {acc.book_name}
-                      </span>
-                      {!acc.is_active && (
-                        <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#f87171', fontSize: '10px' }}>
-                          Inactive
+                <div key={acc.id} className="account-row-card">
+                  <Link
+                    href={`/accounts/${acc.id}`}
+                    className="account-row-link"
+                    title={`View all transactions for ${acc.name}`}
+                  >
+                    <div style={{ minWidth: '180px' }}>
+                      <div style={{ fontWeight: 700, fontSize: '14px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span className="account-row-name">{acc.name}</span>
+                        <span className="badge badge-debit" style={{ fontSize: '10px' }}>
+                          {acc.book_name}
                         </span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                      <span>Type: <strong style={{ color: 'var(--text-secondary)' }}>{acc.type}</strong></span>
-                      <span>Opening: <strong style={{ color: 'var(--text-secondary)' }}>{formatCurrency(acc.opening_balance, acc.currency_code, acc.currency_symbol)}</strong></span>
-                      {acc.credit_limit ? <span>Limit: <strong>{acc.credit_limit}</strong></span> : null}
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                    <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Current Balance</div>
-                      <div style={{ fontWeight: 800, fontSize: '15px', fontFamily: 'var(--font-mono)' }}>
-                        {formatCurrency(acc.current_balance, acc.currency_code, acc.currency_symbol)}
+                        {!acc.is_active && (
+                          <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#f87171', fontSize: '10px' }}>
+                            Inactive
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                        <span>Type: <strong style={{ color: 'var(--text-secondary)' }}>{acc.type}</strong></span>
+                        <span>Opening: <strong style={{ color: 'var(--text-secondary)' }}>{formatCurrency(acc.opening_balance, acc.currency_code, acc.currency_symbol)}</strong></span>
+                        {acc.credit_limit ? <span>Limit: <strong>{acc.credit_limit}</strong></span> : null}
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        style={{ padding: '6px 10px', fontSize: '11px' }}
-                        onClick={() => openEditAccountModal(acc)}
-                        title="Edit Master Account details & balances"
-                      >
-                        <Edit2 size={13} />
-                        <span>Edit</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        style={{ padding: '6px 8px', fontSize: '11px', color: 'var(--danger-rose)' }}
-                        onClick={() => handleDeleteAccount(acc)}
-                        title="Delete / Deactivate account"
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div style={{ textAlign: 'right' }}>
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Current Balance</div>
+                        <div style={{ fontWeight: 800, fontSize: '15px', fontFamily: 'var(--font-mono)' }}>
+                          {formatCurrency(acc.current_balance, acc.currency_code, acc.currency_symbol)}
+                        </div>
+                      </div>
+                      <ChevronRight size={16} className="account-row-chevron" />
                     </div>
+                  </Link>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '6px 10px', fontSize: '11px' }}
+                      onClick={() => openEditAccountModal(acc)}
+                      title="Edit Master Account details & balances"
+                    >
+                      <Edit2 size={13} />
+                      <span>Edit</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '6px 8px', fontSize: '11px', color: 'var(--danger-rose)' }}
+                      onClick={() => handleDeleteAccount(acc)}
+                      title="Delete / Deactivate account"
+                    >
+                      <Trash2 size={13} />
+                    </button>
                   </div>
                 </div>
               ))}

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Trash2, Plus, Calendar, CreditCard, Wallet, Banknote, Pencil } from 'lucide-react';
 import { Category, MatrixCellData, Account, PaymentMethod, Transaction } from '@/lib/types';
 import { formatCurrency } from '@/lib/formatters';
@@ -306,7 +307,7 @@ export default function CellDetailModal({
     }
   };
 
-  return (
+  const modalContent = (
     <div className="modal-overlay" onClick={handleModalClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
@@ -331,7 +332,16 @@ export default function CellDetailModal({
               <span>Day {cell.day} ({cell.date})</span>
             </div>
           </div>
-          <button className="modal-close-btn" onClick={handleModalClose} title="Close (Esc)">
+          <button
+            type="button"
+            className="modal-close-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleModalClose();
+            }}
+            aria-label="Close"
+            title="Close (Esc)"
+          >
             <X size={20} />
           </button>
         </div>
@@ -762,4 +772,7 @@ export default function CellDetailModal({
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return null;
+  return createPortal(modalContent, document.body);
 }

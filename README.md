@@ -33,7 +33,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-4. Open [http://localhost:18667](http://localhost:18667) in your browser.
+4. Open [http://localhost:3000](http://localhost:3000) in your browser (or [http://localhost:18667](http://localhost:18667) when running the production launcher).
 
 ### Default Demo Credentials
 
@@ -41,6 +41,102 @@ npm run dev
 - **Password**: `Password123!`
 
 Or click **Create an Account** to register a new user with instant isolated workspace provisioning.
+
+---
+
+## Running Centensor as a Native macOS Desktop App
+
+You can launch Centensor directly like an installed macOS desktop application (from Spotlight, Launchpad, or your Dock in a standalone Chrome window) without manually typing CLI commands each time.
+
+### Initial Setup (Automator Launcher)
+
+1. **Pre-build the application**:
+   ```bash
+   npm run build
+   ```
+2. **Open Automator**:
+   - Press `Cmd + Space`, search for **Automator**, and press Enter.
+   - Click **New Document** → choose **Application** → click **Choose**.
+3. **Add the Run Shell Script action**:
+   - Search for **Run Shell Script** in the top-left actions search bar and drag it into the canvas on the right.
+   - Set **Shell** to `/bin/zsh`.
+   - Paste the following script into the text area:
+
+   ```bash
+   # Ensure system tools, Node, and Homebrew are in PATH
+   export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:~/.nvm/versions/node/$(ls ~/.nvm/versions/node 2>/dev/null | tail -n 1)/bin:$PATH"
+
+   PROJECT_DIR="/Users/jobindaniel/DEV/Jobin Daniel Inc/Centensor"
+   PORT=18667
+
+   cd "$PROJECT_DIR" || exit 1
+
+   # 1. Check if the app is already listening on port 18667
+   if ! /usr/sbin/lsof -i :$PORT >/dev/null 2>&1; then
+     PORT=$PORT npm run start &
+
+     # Wait up to 10 seconds for the server to bind to port 18667
+     for i in {1..10}; do
+       if /usr/sbin/lsof -i :$PORT >/dev/null 2>&1; then
+         break
+       fi
+       sleep 1
+     done
+   fi
+
+   # 2. Launch Chrome directly in standalone window mode (frameless app window)
+   CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+   USER_CHROME_BIN="$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+   if [ -f "$CHROME_BIN" ]; then
+     "$CHROME_BIN" --app="http://localhost:$PORT" >/dev/null 2>&1 &
+   elif [ -f "$USER_CHROME_BIN" ]; then
+     "$USER_CHROME_BIN" --app="http://localhost:$PORT" >/dev/null 2>&1 &
+   else
+     open "http://localhost:$PORT"
+   fi
+   ```
+
+4. **Save the app to Applications**:
+   - Press `Cmd + S`.
+   - Name it `Centensor.app` and choose your local **/Applications** folder (*do not save in iCloud Drive*).
+5. **(Optional) Add a custom icon**:
+   - Open any icon/image in **Preview**, press `Cmd + A` then `Cmd + C`.
+   - In Finder, go to `/Applications`, right-click `Centensor.app`, and choose **Get Info** (`Cmd + I`).
+   - Click the small app icon in the top-left corner until highlighted blue, and press `Cmd + V`.
+6. **Add to Dock**:
+   - Drag `Centensor.app` from `/Applications` into your macOS Dock.
+
+---
+
+## How to Update the App When Code Changes Are Made
+
+Since the desktop launcher runs `npm run start` (the optimized production build on port `18667`), newly edited code will not reflect until the production bundle is rebuilt and the running process restarted.
+
+### 1. Stop the currently running background server
+Check if the app is currently running on port 18667 and kill it:
+```bash
+kill -9 $(lsof -t -i:18667)
+```
+*(If nothing is listening on that port, the command will simply exit).*
+
+### 2. Pull / Apply your code changes and rebuild
+In the project directory:
+```bash
+# If using git:
+git pull
+
+# Install dependencies if package.json changed:
+npm install
+
+# Rebuild the production Next.js build:
+npm run build
+```
+
+### 3. Re-launch the App
+Simply click your **Centensor.app** in the Dock, Launchpad, or Spotlight. The launcher will automatically start the newly compiled build.
+
+---
 
 ## Hosting Centensor as a Service
 

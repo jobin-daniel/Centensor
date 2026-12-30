@@ -13,6 +13,7 @@ export default function LedgerPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   // Filters
   const [selectedBookId, setSelectedBookId] = useState<string>('');
@@ -20,69 +21,74 @@ export default function LedgerPage() {
   const [selectedMethod, setSelectedMethod] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState<string>('');
 
-  const fetchData = async () => {
+  const buildTxUrl = () => {
+    const params = new URLSearchParams({ limit: '200' });
+    if (selectedBookId) params.set('bookId', selectedBookId);
+    if (selectedCategoryId) params.set('categoryId', selectedCategoryId);
+    if (selectedMethod) params.set('paymentMethod', selectedMethod);
+    return `/api/transactions?${params.toString()}`;
+  };
+
+  const fetchMetadata = async (isCancelled?: () => boolean) => {
+    const [booksResult, catResult, masterResult] = await Promise.allSettled([
+      fetch('/api/books').then((r) => r.json()),
+      fetch('/api/categories').then((r) => r.json()),
+      fetch('/api/master-data').then((r) => r.json()),
+    ]);
+
+    if (isCancelled?.()) return;
+
+    if (booksResult.status === 'fulfilled' && booksResult.value?.success) {
+      setBooks(booksResult.value.books);
+    }
+    if (catResult.status === 'fulfilled' && catResult.value?.success) {
+      setCategories(catResult.value.categories);
+    }
+    if (masterResult.status === 'fulfilled' && masterResult.value?.success) {
+      const accs = masterResult.value.data?.accounts || masterResult.value.accounts;
+      if (Array.isArray(accs)) setAccounts(accs);
+    }
+  };
+
+  const fetchData = async (isCancelled?: () => boolean) => {
     setLoading(true);
+    setError(null);
     try {
-      const [txRes, booksRes, catRes, masterRes] = await Promise.all([
-        fetch(`/api/transactions?limit=200${selectedBookId ? `&bookId=${selectedBookId}` : ''}${selectedCategoryId ? `&categoryId=${selectedCategoryId}` : ''}${selectedMethod ? `&paymentMethod=${selectedMethod}` : ''}`),
-        fetch('/api/books'),
-        fetch('/api/categories'),
-        fetch('/api/master-data'),
-      ]);
+      const txRes = await fetch(buildTxUrl());
+      if (!txRes.ok) {
+        throw new Error(`Failed to load transactions (HTTP ${txRes.status})`);
+      }
+      const txJson = await txRes.json();
+      if (isCancelled?.()) return;
 
-      const [txJson, booksJson, catJson, masterJson] = await Promise.all([
-        txRes.json(),
-        booksRes.json(),
-        catRes.json(),
-        masterRes.json(),
-      ]);
-
-      if (txJson.success) setTransactions(txJson.transactions);
-      if (booksJson.success) setBooks(booksJson.books);
-      if (catJson.success) setCategories(catJson.categories);
-      if (masterJson.success && masterJson.accounts) setAccounts(masterJson.accounts);
+      if (txJson.success) {
+        setTransactions(txJson.transactions || []);
+      } else {
+        setError(txJson.error || 'Failed to load transactions');
+      }
     } catch (e) {
       console.error(e);
+      if (!isCancelled?.()) {
+        setError((e as Error).message || 'Network error loading transactions');
+      }
     } finally {
-      setLoading(false);
+      if (!isCancelled?.()) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     let ignore = false;
-    async function load() {
-      try {
-        const [txRes, booksRes, catRes, masterRes] = await Promise.all([
-          fetch(
-            `/api/transactions?limit=200${selectedBookId ? `&bookId=${selectedBookId}` : ''}${
-              selectedCategoryId ? `&categoryId=${selectedCategoryId}` : ''
-            }${selectedMethod ? `&paymentMethod=${selectedMethod}` : ''}`
-          ),
-          fetch('/api/books'),
-          fetch('/api/categories'),
-          fetch('/api/master-data'),
-        ]);
+    fetchMetadata(() => ignore);
+    return () => {
+      ignore = true;
+    };
+  }, []);
 
-        const [txJson, booksJson, catJson, masterJson] = await Promise.all([
-          txRes.json(),
-          booksRes.json(),
-          catRes.json(),
-          masterRes.json(),
-        ]);
-
-        if (!ignore) {
-          if (txJson.success) setTransactions(txJson.transactions);
-          if (booksJson.success) setBooks(booksJson.books);
-          if (catJson.success) setCategories(catJson.categories);
-          if (masterJson.success && masterJson.accounts) setAccounts(masterJson.accounts);
-          setLoading(false);
-        }
-      } catch (e) {
-        console.error(e);
-        if (!ignore) setLoading(false);
-      }
-    }
-    load();
+  useEffect(() => {
+    let ignore = false;
+    fetchData(() => ignore);
     return () => {
       ignore = true;
     };
@@ -244,6 +250,29 @@ export default function LedgerPage() {
           <option value="income">Income</option>
         </select>
       </div>
+
+      {error && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            background: 'rgba(239, 68, 68, 0.12)',
+            border: '1px solid rgba(239, 68, 68, 0.35)',
+            color: '#fca5a5',
+            padding: '12px 16px',
+            borderRadius: 'var(--radius-md)',
+            marginBottom: '16px',
+            fontSize: '13px',
+          }}
+        >
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary" onClick={() => fetchData()}>
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Transactions Table */}
       <div

@@ -12,6 +12,9 @@ interface TransactionModalProps {
   accounts: Account[];
   categories: Category[];
   initialDate?: string;
+  initialType?: TransactionType;
+  initialAccountId?: number;
+  initialPaymentMethod?: PaymentMethod;
   editTransaction?: Transaction | null;
   onClose: () => void;
   onSuccess: () => void;
@@ -23,13 +26,16 @@ export default function TransactionModal({
   accounts,
   categories,
   initialDate,
+  initialType,
+  initialAccountId,
+  initialPaymentMethod,
   editTransaction,
   onClose,
   onSuccess,
 }: TransactionModalProps) {
   const isEditing = Boolean(editTransaction);
   const [selectedBookId, setSelectedBookId] = useState<number>(() => editTransaction?.book_id || activeBookId);
-  const [type, setType] = useState<TransactionType>(() => editTransaction?.type || 'expense');
+  const [type, setType] = useState<TransactionType>(() => editTransaction?.type || initialType || 'expense');
   const [date, setDate] = useState<string>(() => {
     if (editTransaction?.date) return editTransaction.date;
     if (initialDate) return initialDate;
@@ -37,7 +43,7 @@ export default function TransactionModal({
     return formatDateISO(now.getFullYear(), now.getMonth() + 1, now.getDate());
   });
   const [amount, setAmount] = useState<string>(() => (editTransaction ? String(editTransaction.amount) : ''));
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() => editTransaction?.payment_method || 'cash');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() => editTransaction?.payment_method || initialPaymentMethod || 'cash');
   const [categoryId, setCategoryId] = useState<number>(() => editTransaction?.category_id || categories[0]?.id || 1);
   const [description, setDescription] = useState<string>(() => editTransaction?.description || '');
   const [merchant, setMerchant] = useState<string>(() => editTransaction?.merchant || '');
@@ -75,7 +81,7 @@ export default function TransactionModal({
   });
 
   const [accountId, setAccountId] = useState<number>(
-    () => editTransaction?.account_id || sourceAccounts[0]?.id || accounts[0]?.id || 1
+    () => editTransaction?.account_id || initialAccountId || sourceAccounts[0]?.id || accounts[0]?.id || 1
   );
 
   // Target account for withdrawal, card settlement, or generic transfer
@@ -87,7 +93,10 @@ export default function TransactionModal({
     if (editTransaction?.to_account_id) return editTransaction.to_account_id;
     if (type === 'bank_withdrawal') return cashAccounts[0]?.id || 0;
     if (type === 'card_settlement') return creditCardAccounts[0]?.id || 0;
-    if (type === 'transfer') return transferDestinationAccounts[0]?.id || 0;
+    if (type === 'transfer') {
+      const other = accounts.find((a) => a.id !== (initialAccountId || sourceAccounts[0]?.id || accounts[0]?.id || 1));
+      return other?.id || 0;
+    }
     return 0;
   });
 
